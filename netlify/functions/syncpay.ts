@@ -1,9 +1,9 @@
-import { Handler } from "@netlify/functions";
+import { Handler, HandlerEvent, HandlerContext } from "@netlify/functions";
 import QRCode from "qrcode";
 
 const SYNCPAY_BASE_URL = "https://api.syncpayments.com.br/api";
 
-export const handler: Handler = async (event) => {
+export const handler: Handler = async (event: HandlerEvent, context: HandlerContext) => {
   const headers = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
