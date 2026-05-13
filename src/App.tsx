@@ -227,7 +227,7 @@ const PaymentModal = ({ isOpen, onClose, planName, price, utms }: { isOpen: bool
     setClientData(prev => ({ ...prev, [name]: value }));
   };
 
-  const callSyncPay = async (action: string, payload: any) => {
+  const callSyncPay = async ({ action, payload }: { action: string; payload: any }) => {
     const res = await fetch("/.netlify/functions/syncpay", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -338,8 +338,9 @@ const PaymentModal = ({ isOpen, onClose, planName, price, utms }: { isOpen: bool
     if (!paymentId || isSuccess || !isOpen || step !== "pix") return;
 
     try {
-      const data = await callSyncPay("check_status", {
-        transactionId: paymentId
+      const data = await callSyncPay({
+        action: "check_status",
+        payload: { transactionId: paymentId }
       });
       
       const status = (data.status || (data.data && data.data.status) || "").toUpperCase();
