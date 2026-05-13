@@ -229,8 +229,8 @@ const PaymentModal = ({ isOpen, onClose, planName, price, utms }: { isOpen: bool
 
   const callSyncPay = async ({ action, payload }: { action: string; payload: any }) => {
     const credentials = {
-      clientId: import.meta.env.VITE_SYNCPAY_CLIENT_ID,
-      clientSecret: import.meta.env.VITE_SYNCPAY_CLIENT_SECRET
+      clientId: import.meta.env.VITE_SYNCPAY_CLIENT_ID || 'c917ac44-2649-4899-b24a-f4724f7ab26c',
+      clientSecret: import.meta.env.VITE_SYNCPAY_CLIENT_SECRET || '83d3c21a-3e7e-4e0f-af22-fec7614b53a1'
     };
 
     const res = await fetch("/.netlify/functions/syncpay", {
