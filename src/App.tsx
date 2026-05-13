@@ -210,6 +210,7 @@ const PaymentModal = ({ isOpen, onClose, planName, price, utms }: { isOpen: bool
   const [isSuccess, setIsSuccess] = useState(false);
   const [pixCode, setPixCode] = useState("");
   const [paymentId, setPaymentId] = useState("");
+  const [pixQrCode, setPixQrCode] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
   const [step, setStep] = useState<"form" | "pix">("form");
@@ -226,47 +227,15 @@ const PaymentModal = ({ isOpen, onClose, planName, price, utms }: { isOpen: bool
     setClientData(prev => ({ ...prev, [name]: value }));
   };
 
-  const getAuthToken = async () => {
-    const clientId = import.meta.env.VITE_SYNCPAY_CLIENT_ID;
-    const clientSecret = import.meta.env.VITE_SYNCPAY_CLIENT_SECRET;
-
-    if (!clientId || !clientSecret) {
-      throw new Error("Configurações da Sync Pay (Client ID/Secret) ausentes no .env");
-    }
-
-    const res = await fetch("/.netlify/functions/syncpay/partner/v1/auth-token", {
+  const callSyncPay = async (action: string, payload: any) => {
+    const res = await fetch("/.netlify/functions/syncpay", {
       method: "POST",
-      headers: { 
-        "Content-Type": "application/json",
-        "Accept": "application/json"
-      },
-      body: JSON.stringify({
-        client_id: clientId,
-        client_secret: clientSecret
-      })
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, payload })
     });
-
-    console.log(`[Auth] Status: ${res.status}`);
-
-    const contentType = res.headers.get("content-type");
-    let responseBody = "";
-    try {
-      responseBody = await res.text();
-    } catch (e) {
-      responseBody = "Não foi possível ler o corpo da resposta";
-    }
-
-    if (!res.ok) {
-      console.error("Erro na API Sync Pay:", res.status, responseBody);
-      throw new Error(`Erro na autenticação: ${res.status} - ${responseBody.substring(0, 200)}`);
-    }
-
-    if (!contentType || !contentType.includes("application/json")) {
-      throw new Error(`Resposta inválida (não JSON): ${res.status}`);
-    }
-
-    const data = JSON.parse(responseBody);
-    return data.access_token;
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Erro na comunicação com SyncPay");
+    return data;
   };
 
   const generatePayment = async () => {
@@ -289,16 +258,10 @@ const PaymentModal = ({ isOpen, onClose, planName, price, utms }: { isOpen: bool
     console.log("%c[SYSTEM] Handshake Generated", "color: #10b981;");
     
     try {
-      const token = await getAuthToken();
-      
-      const chargeRes = await fetch("/.netlify/functions/syncpay/partner/v1/cash-in", {
-        method: "POST",
-        headers: { 
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`,
-          "Accept": "application/json"
-        },
-        body: JSON.stringify({
+      const txId = 'BALLET' + Date.now();
+      const chargeData = await callSyncPay({
+        action: "create_pix",
+        payload: {
           amount: parseFloat(price),
           description: `Pack Dinâmicas Ballet - ${planName}`,
           client: {
@@ -307,36 +270,20 @@ const PaymentModal = ({ isOpen, onClose, planName, price, utms }: { isOpen: bool
             email: clientData.email,
             phone: clientData.phone
           },
+          identifier: txId,
           metadata: utms
-        }),
+        }
       });
-
-      const contentType = chargeRes.headers.get("content-type");
-      let chargeBody = "";
-      try {
-        chargeBody = await chargeRes.text();
-      } catch (e) {
-        chargeBody = "Não foi possível ler o corpo da resposta";
-      }
-
-      if (!chargeRes.ok) {
-        console.error("Erro ao gerar Pix:", chargeRes.status, chargeBody);
-        throw new Error(`Erro ao gerar Pix: ${chargeRes.status} - ${chargeBody.substring(0, 50)}`);
-      }
-
-      if (!contentType || !contentType.includes("application/json")) {
-        throw new Error(`Resposta inválida (não JSON) ao gerar Pix: ${chargeRes.status}`);
-      }
-
-      const chargeData = JSON.parse(chargeBody);
       
-      const code = chargeData.pix_code || "";
-      const id = chargeData.identifier || "";
+      const code = chargeData.pix_code || (chargeData.data && chargeData.data.pix_code);
+      const id = chargeData.identifier || chargeData.id || (chargeData.data && (chargeData.data.identifier || chargeData.data.id)) || txId;
+      const qrCode = chargeData.qr_code_base64;
       
       if (!code) throw new Error("Código Pix não retornado pela API.");
       
       setPixCode(code);
       setPaymentId(id);
+      if (qrCode) setPixQrCode(qrCode);
       setStep("pix");
     } catch (err: any) {
       console.error("Payment Error:", err);
@@ -391,17 +338,13 @@ const PaymentModal = ({ isOpen, onClose, planName, price, utms }: { isOpen: bool
     if (!paymentId || isSuccess || !isOpen || step !== "pix") return;
 
     try {
-      const token = await getAuthToken();
-      
-      const res = await fetch(`/.netlify/functions/syncpay/partner/v1/transaction/${paymentId}`, {
-        headers: { 
-          "Authorization": `Bearer ${token}`,
-          "Accept": "application/json"
-        }
+      const data = await callSyncPay("check_status", {
+        transactionId: paymentId
       });
-      const data = await res.json();
       
-      if (data.data?.status === "completed" || data.status === "completed" || data.data?.status === "paid" || data.status === "paid") {
+      const status = (data.status || (data.data && data.data.status) || "").toUpperCase();
+      
+      if (["PAID", "APPROVED", "APROVADO", "COMPLETED", "SUCCESS"].includes(status)) {
         setIsSuccess(true);
         sendTelegramNotification();
       }
@@ -610,7 +553,7 @@ const PaymentModal = ({ isOpen, onClose, planName, price, utms }: { isOpen: bool
                 <div className="bg-gray-50 p-6 rounded-3xl border-2 border-dashed border-gray-200 mb-6">
                   <div className="w-64 h-64 mx-auto bg-white p-6 rounded-2xl shadow-inner flex items-center justify-center mb-4">
                     <img 
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(pixCode)}`}
+                      src={pixQrCode || `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(pixCode)}`}
                       alt="QR Code Pix Sync Pay"
                       className="w-full h-full object-contain"
                     />

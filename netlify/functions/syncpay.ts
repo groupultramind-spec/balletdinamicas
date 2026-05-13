@@ -1,9 +1,9 @@
 import { Handler } from "@netlify/functions";
+import QRCode from "qrcode";
 
 const SYNCPAY_BASE_URL = "https://api.syncpayments.com.br/api";
 
 export const handler: Handler = async (event) => {
-  // Configurações CORS para permitir que o frontend chame a função
   const headers = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
@@ -16,48 +16,86 @@ export const handler: Handler = async (event) => {
   }
 
   try {
-    const path = event.path.replace("/.netlify/functions/syncpay", "");
-    const url = `${SYNCPAY_BASE_URL}${path}`;
+    const body = JSON.parse(event.body || "{}");
+    const { action, payload } = body;
 
     const clientId = process.env.VITE_SYNCPAY_CLIENT_ID;
     const clientSecret = process.env.VITE_SYNCPAY_CLIENT_SECRET;
 
-    const requestOptions: RequestInit = {
-      method: event.httpMethod,
-      headers: {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-      },
-    };
+    if (!clientId || !clientSecret) {
+      return {
+        statusCode: 500,
+        headers,
+        body: JSON.stringify({ error: "Credenciais SyncPay ausentes no ambiente" })
+      };
+    }
 
-    if (event.httpMethod === "POST") {
-      let body = JSON.parse(event.body || "{}");
-      
-      // Se for a rota de auth, injetamos as credenciais se não estiverem presentes
-      if (path === "/partner/v1/auth-token") {
-        body.client_id = body.client_id || clientId;
-        body.client_secret = body.client_secret || clientSecret;
+    // 1. AUTENTICAÇÃO
+    const authRes = await fetch(`${SYNCPAY_BASE_URL}/partner/v1/auth-token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: "client_credentials"
+      })
+    });
+
+    const authData: any = await authRes.json();
+    const token = authData.access_token || (authData.data && authData.data.access_token);
+
+    if (!token) {
+      return { 
+        statusCode: 401, 
+        headers, 
+        body: JSON.stringify({ error: "Falha na autenticação com SyncPay", details: authData }) 
+      };
+    }
+
+    // 2. AÇÃO (create_pix ou check_status)
+    let result: any;
+    if (action === "create_pix") {
+      const res = await fetch(`${SYNCPAY_BASE_URL}/partner/v1/cash-in`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`,
+          "Accept": "application/json"
+        },
+        body: JSON.stringify(payload)
+      });
+      result = await res.json();
+
+      // Gera o QR Code base64 se houver pix_code
+      const pixCode = result.pix_code || (result.data && result.data.pix_code);
+      if (pixCode) {
+        result.qr_code_base64 = await QRCode.toDataURL(pixCode);
       }
-      
-      requestOptions.body = JSON.stringify(body);
+    } else if (action === "check_status") {
+      const transactionId = payload.transactionId || payload.identifier;
+      const res = await fetch(`${SYNCPAY_BASE_URL}/partner/v1/transaction/${transactionId}`, {
+        method: "GET",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`,
+          "Accept": "application/json"
+        }
+      });
+      result = await res.json();
+    } else {
+      return { 
+        statusCode: 400, 
+        headers, 
+        body: JSON.stringify({ error: "Ação inválida ou não suportada" }) 
+      };
     }
-
-    // Se houver um token de autorização no request original, passamos adiante
-    const authHeader = event.headers["authorization"];
-    if (authHeader) {
-      (requestOptions.headers as any)["Authorization"] = authHeader;
-    }
-
-    console.log(`[SyncPay Proxy] ${event.httpMethod} ${url}`);
-
-    const response = await fetch(url, requestOptions);
-    const responseData = await response.text();
 
     return {
-      statusCode: response.status,
+      statusCode: 200,
       headers,
-      body: responseData,
+      body: JSON.stringify(result)
     };
+
   } catch (error: any) {
     console.error("[SyncPay Proxy Error]", error);
     return {
