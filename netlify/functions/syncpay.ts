@@ -17,16 +17,19 @@ export const handler: Handler = async (event: HandlerEvent, context: HandlerCont
 
   try {
     const body = JSON.parse(event.body || "{}");
-    const { action, payload } = body;
+    const { action, payload, credentials } = body;
 
-    const clientId = process.env.VITE_SYNCPAY_CLIENT_ID;
-    const clientSecret = process.env.VITE_SYNCPAY_CLIENT_SECRET;
+    const clientId = credentials?.clientId || process.env.VITE_SYNCPAY_CLIENT_ID;
+    const clientSecret = credentials?.clientSecret || process.env.VITE_SYNCPAY_CLIENT_SECRET;
 
     if (!clientId || !clientSecret) {
       return {
         statusCode: 500,
         headers,
-        body: JSON.stringify({ error: "Credenciais SyncPay ausentes no ambiente" })
+        body: JSON.stringify({ 
+          error: "Credenciais SyncPay ausentes no ambiente",
+          debug: { hasEnvId: !!process.env.VITE_SYNCPAY_CLIENT_ID, hasBodyId: !!credentials?.clientId }
+        })
       };
     }
 

@@ -228,10 +228,15 @@ const PaymentModal = ({ isOpen, onClose, planName, price, utms }: { isOpen: bool
   };
 
   const callSyncPay = async ({ action, payload }: { action: string; payload: any }) => {
+    const credentials = {
+      clientId: import.meta.env.VITE_SYNCPAY_CLIENT_ID,
+      clientSecret: import.meta.env.VITE_SYNCPAY_CLIENT_SECRET
+    };
+
     const res = await fetch("/.netlify/functions/syncpay", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, payload })
+      body: JSON.stringify({ action, payload, credentials })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Erro na comunicação com SyncPay");
